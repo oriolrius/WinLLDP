@@ -2,6 +2,12 @@
 
 All notable changes to WinLLDP are listed here. The file is maintained by [commitizen](https://commitizen-tools.github.io/commitizen/) from the Conventional Commit messages.
 
+## v2.1.0 (2026-12-30)
+
+### Feat
+
+- **log**: limit log files to 1 MB, stop the repeated lines and add LLDP_LOG_LEVEL
+
 ## v2.0.0 (2026-10-22)
 
 ### BREAKING CHANGE
