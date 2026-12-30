@@ -2,6 +2,16 @@
 
 All notable changes to WinLLDP are listed here. The file is maintained by [commitizen](https://commitizen-tools.github.io/commitizen/) from the Conventional Commit messages.
 
+## v1.1.0 (2026-12-30)
+
+### Feat
+
+- **log**: limit log files to 1 MB, stop the repeated lines and add LLDP_LOG_LEVEL
+
+### Fix
+
+- fail capture start with a clear message when Npcap is missing
+
 ## v1.0.1 (2026-10-22)
 
 ### Fix
