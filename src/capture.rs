@@ -2,6 +2,7 @@
 //! and the commands that start, stop and inspect it
 
 use crate::config::Config;
+use crate::logger::Level;
 use crate::packet::{format_mac, LldpPacket, LLDP_ETHERTYPE};
 use crate::pktmon;
 use crate::process::{self, ProcessInfo};
@@ -140,22 +141,37 @@ pub fn capture_status(config: &Config) -> Option<(u32, Option<ProcessInfo>)> {
     Some((pid, process::process_info(pid, Duration::from_millis(100))))
 }
 
-/// Writes timestamped lines to the capture log
+/// Writes timestamped lines to the capture log, up to its level
 #[derive(Clone)]
-struct CaptureLog(PathBuf);
+struct CaptureLog {
+    path: PathBuf,
+    level: Level,
+}
 
 impl CaptureLog {
-    fn log(&self, msg: &str) {
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.0) {
-            let _ = writeln!(f, "[{}] {msg}", now_iso());
+    fn write(&self, severity: Level, msg: &str) {
+        if severity <= self.level {
+            crate::logger::append(&self.path, &format!("[{}] {msg}", now_iso()));
         }
+    }
+
+    fn error(&self, msg: &str) {
+        self.write(Level::Error, msg);
+    }
+
+    fn info(&self, msg: &str) {
+        self.write(Level::Info, msg);
+    }
+
+    fn debug(&self, msg: &str) {
+        self.write(Level::Debug, msg);
     }
 
     fn file_op(&self, operation: &str, path: &Path, mode: &str) {
         if mode.is_empty() {
-            self.log(&format!("FILE_OP: {operation} '{}'", path.display()));
+            self.debug(&format!("FILE_OP: {operation} '{}'", path.display()));
         } else {
-            self.log(&format!("FILE_OP: {operation} '{}' mode={mode}", path.display()));
+            self.debug(&format!("FILE_OP: {operation} '{}' mode={mode}", path.display()));
         }
     }
 }
@@ -190,9 +206,9 @@ fn process_frame(frame: &[u8], interface: &str, neighbors_file: &Path, log: &Cap
         return;
     }
     let source_mac = format_mac(&frame[6..12]);
-    log.log(&format!("Received LLDP packet from {source_mac} on {interface}"));
+    log.debug(&format!("Received LLDP packet from {source_mac} on {interface}"));
     let data = LldpPacket::decode(&frame[14..]).to_dict();
-    log.log(&format!("Saving to file: {}", neighbors_file.display()));
+    log.debug(&format!("Saving to file: {}", neighbors_file.display()));
 
     log.file_op("OPEN", neighbors_file, "r");
     let mut neighbors = match std::fs::read_to_string(neighbors_file).ok().and_then(|t| serde_json::from_str(&t).ok()) {
@@ -201,19 +217,24 @@ fn process_frame(frame: &[u8], interface: &str, neighbors_file: &Path, log: &Cap
             map
         }
         _ => {
-            log.log("No existing neighbors file, creating new one");
+            log.debug("No existing neighbors file, creating new one");
             Map::new()
         }
     };
+    let known = neighbors.len();
+    let system_name = data.get("system_name").map(crate::py_str).unwrap_or_default();
     update_neighbors(&mut neighbors, interface, &source_mac, data, &now_iso());
     log.file_op("OPEN", neighbors_file, "w");
     let text = serde_json::to_string_pretty(&Value::Object(neighbors.clone())).unwrap_or_else(|_| "{}".into());
     match std::fs::write(neighbors_file, text) {
         Ok(()) => {
             log.file_op("CLOSE", neighbors_file, "");
-            log.log(&format!("Saved neighbor data to file ({} total neighbors)", neighbors.len()));
+            log.debug(&format!("Saved neighbor data to file ({} total neighbors)", neighbors.len()));
+            if neighbors.len() > known {
+                log.info(&format!("New neighbor {source_mac} on {interface}: {system_name}"));
+            }
         }
-        Err(e) => log.log(&format!("Error processing packet: {e}")),
+        Err(e) => log.error(&format!("Error processing packet: {e}")),
     }
 }
 
@@ -257,9 +278,9 @@ impl CaptureContext<'_> {
         std::fs::write(self.pid_file, std::process::id().to_string())
             .map_err(|e| format!("Cannot write the PID file {}: {e}", self.pid_file.display()))?;
         self.log.file_op("CLOSE", self.pid_file, "");
-        self.log.log("PID file written");
-        self.log.log("Capture backend: Packet Monitor");
-        self.log.log(&format!("Starting packet capture on: {}", interfaces.join(", ")));
+        self.log.info("PID file written");
+        self.log.info("Capture backend: Packet Monitor");
+        self.log.info(&format!("Starting packet capture on: {}", interfaces.join(", ")));
         Ok(())
     }
 
@@ -274,7 +295,7 @@ impl CaptureContext<'_> {
                     }
                 }
                 CaptureEvent::Stopped(reason) => {
-                    self.log.log(&format!("Capture stopped: {reason}"));
+                    self.log.error(&format!("Capture stopped: {reason}"));
                     return 1;
                 }
             }
@@ -309,7 +330,7 @@ unsafe extern "system" fn on_stream_data(context: *mut c_void, data: *const pktm
 
 /// Packet Monitor (Windows 11 24H2+ / Server 2025): one live session on the active interfaces
 fn run_pktmon(ctx: &CaptureContext, interfaces: &[Interface]) -> Result<i32, String> {
-    ctx.log.log("Starting Windows Packet Monitor...");
+    ctx.log.info("Starting Windows Packet Monitor...");
     let monitor = pktmon::PacketMonitor::new()?;
     let all: Vec<pktmon::SourceInfo> =
         monitor.data_sources(pktmon::DATA_SOURCE_KIND_ALL, true)?.iter().map(pktmon::SourceInfo::from).collect();
@@ -360,27 +381,28 @@ fn run_pktmon(ctx: &CaptureContext, interfaces: &[Interface]) -> Result<i32, Str
 
 /// Body of the hidden `capture-subprocess` command; returns the exit code
 pub fn run_capture_process(log_file: &Path, neighbors_file: &Path, pid_file: &Path) -> i32 {
-    let ctx = CaptureContext { log: CaptureLog(log_file.to_path_buf()), neighbors_file, pid_file };
+    let log = CaptureLog { path: log_file.to_path_buf(), level: crate::logger::file_level() };
+    let ctx = CaptureContext { log, neighbors_file, pid_file };
     let log = &ctx.log;
     // Reported back to `capture start` through our stderr pipe
     let fatal = |message: &str| {
-        log.log(&format!("FATAL ERROR: {message}"));
+        log.error(&format!("FATAL ERROR: {message}"));
         let _ = writeln!(std::io::stderr(), "{message}");
     };
-    log.log("Starting LLDP capture process");
-    log.log(&format!("PID: {}", std::process::id()));
-    log.log(&format!("Executable: {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()));
-    log.log(&format!("Neighbors file will be: {}", neighbors_file.display()));
-    log.log(&format!("PID file will be: {}", pid_file.display()));
+    log.info("Starting LLDP capture process");
+    log.info(&format!("PID: {}", std::process::id()));
+    log.info(&format!("Executable: {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()));
+    log.info(&format!("Neighbors file will be: {}", neighbors_file.display()));
+    log.info(&format!("PID file will be: {}", pid_file.display()));
 
     let code = (|| {
-        log.log("Getting network interfaces...");
+        log.info("Getting network interfaces...");
         let interfaces: Vec<Interface> =
             sysinfo::interfaces().into_iter().filter(|i| i.is_up && i.mac.is_some()).collect();
         let names: Vec<&str> = interfaces.iter().map(|i| i.name.as_str()).collect();
-        log.log(&format!("Found interfaces: {names:?}"));
+        log.info(&format!("Found interfaces: {names:?}"));
         if interfaces.is_empty() {
-            log.log("ERROR: No active interfaces found!");
+            log.error("ERROR: No active interfaces found!");
             fatal("No active interfaces found");
             return 1;
         }
@@ -397,10 +419,10 @@ pub fn run_capture_process(log_file: &Path, neighbors_file: &Path, pid_file: &Pa
     if read_pid(pid_file) == Some(std::process::id()) {
         log.file_op("REMOVE", pid_file, "");
         if std::fs::remove_file(pid_file).is_ok() {
-            log.log("PID file removed");
+            log.info("PID file removed");
         }
     }
-    log.log("Capture process exiting");
+    log.info("Capture process exiting");
     code
 }
 #[cfg(test)]
@@ -458,7 +480,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("winlldp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("neighbors.json");
-        let log = CaptureLog(dir.join("log.txt"));
+        let log = CaptureLog { path: dir.join("log.txt"), level: Level::Info };
         process_frame(&[0u8; 60], "x", &file, &log);
         assert!(!file.exists());
 
@@ -477,6 +499,20 @@ mod tests {
         let n = &saved["Ethernet:0a:0b:0c:0d:0e:0f:01:02:03:04:05:06"];
         assert_eq!(n["ttl"], 90);
         assert_eq!(n["data"]["chassis_id_subtype"], "MAC_ADDRESS");
+
+        // A neighbor is logged once, not every time it is heard
+        for _ in 0..5 {
+            process_frame(&frame, "Ethernet", &file, &log);
+        }
+        let text = std::fs::read_to_string(&log.path).unwrap();
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.contains("New neighbor 0a:0b:0c:0d:0e:0f on Ethernet"), "{text}");
+        process_frame(&frame, "Ethernet", &file, &CaptureLog { level: Level::Debug, ..log.clone() });
+        assert!(std::fs::read_to_string(&log.path).unwrap().contains("Received LLDP packet from"));
+        std::fs::remove_file(&log.path).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        process_frame(&frame, "Ethernet", &file, &CaptureLog { level: Level::Off, ..log.clone() });
+        assert!(file.exists() && !log.path.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

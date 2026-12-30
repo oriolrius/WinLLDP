@@ -214,6 +214,8 @@ fn invalid_configuration_is_reported() {
     assert!(r.stderr.contains("LLDP_TTL must be less than 65536"), "{r:?}");
     let r = s.run_with(&["show-config"], &[("LLDP_TTL", "abc")]);
     assert!(r.stderr.contains("'abc'"), "{r:?}");
+    let r = s.run_with(&["show-config"], &[("LLDP_LOG_LEVEL", "loud")]);
+    assert!(r.code == 1 && r.stderr.contains("LLDP_LOG_LEVEL must be off, error, info or debug"), "{r:?}");
 }
 
 #[test]
@@ -441,6 +443,28 @@ fn capture_files_live_in_exe_directory_not_temp() {
     assert!(r.stdout.contains("LLDP capture stopped successfully"));
     assert!(!s.path("capture.pid").exists(), "PID file not cleaned up");
     assert!(s.run(&["capture", "status"]).stdout.contains("NOT RUNNING"));
+}
+
+/// LLDP_LOG_LEVEL=off in .env reaches the capture process: no log file at all
+#[test]
+fn log_files_can_be_turned_off() {
+    if !packet_monitor_available() {
+        eprintln!("skipped: the Packet Monitor API is not available");
+        return;
+    }
+    let s = Sandbox::new("nolog");
+    std::fs::write(s.path(".env"), "LLDP_LOG_LEVEL=off\n").unwrap();
+    assert!(s.run(&["show-config"]).stdout.contains("log_level=off"));
+    let r = s.run(&["capture", "start"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(s.run(&["capture", "stop"]).code, 0);
+    let logs: Vec<_> = std::fs::read_dir(&s.dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .filter(|f| f.to_string_lossy().contains(".log"))
+        .collect();
+    assert!(logs.is_empty(), "{logs:?}");
 }
 
 /// Capture (Packet Monitor), send our own LLDP (XDP) and find ourselves as a neighbor

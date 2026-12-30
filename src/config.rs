@@ -1,5 +1,6 @@
 //! Configuration: environment variables, then the .env file, then defaults
 
+use crate::logger::Level;
 use crate::{dotenv, paths};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ pub struct Config {
     pub management_address: String,
     pub ttl: u16,
     pub neighbors_file: PathBuf,
+    pub log_level: Level,
     pub pid_file: PathBuf,
     pub log_file: PathBuf,
     pub runtime_dir: PathBuf,
@@ -55,6 +57,8 @@ impl Config {
             return Err("LLDP_TTL must be less than 65536".into());
         }
 
+        let log_level = Level::parse(&get("LLDP_LOG_LEVEL", ""))?;
+
         // A custom neighbors file is only used when it is an absolute path
         let custom = get("LLDP_NEIGHBORS_FILE", "");
         let neighbors_file = if !custom.is_empty() && Path::new(&custom).is_absolute() {
@@ -72,6 +76,7 @@ impl Config {
             management_address: get("LLDP_MANAGEMENT_ADDRESS", "auto"),
             ttl: ttl as u16,
             neighbors_file,
+            log_level,
             pid_file: paths::pid_file(),
             log_file: paths::log_file(),
             runtime_dir: paths::runtime_directory(),
@@ -84,7 +89,7 @@ impl fmt::Display for Config {
         write!(
             f,
             "Config(\n  interval={}s,\n  interface={},\n  system_name={},\n  system_description={},\n  \
-             port_description={},\n  management_address={},\n  ttl={}s,\n  neighbors_file={}\n)",
+             port_description={},\n  management_address={},\n  ttl={}s,\n  neighbors_file={},\n  log_level={}\n)",
             self.interval,
             self.interface,
             self.system_name,
@@ -92,7 +97,8 @@ impl fmt::Display for Config {
             self.port_description,
             self.management_address,
             self.ttl,
-            self.neighbors_file.display()
+            self.neighbors_file.display(),
+            self.log_level.as_str()
         )
     }
 }
@@ -119,6 +125,7 @@ mod tests {
         assert_eq!(c.neighbors_file, paths::neighbors_file());
         assert_eq!(c.pid_file, paths::pid_file());
         assert_eq!(c.log_file, paths::log_file());
+        assert_eq!(c.log_level, Level::Info);
     }
 
     #[test]
@@ -131,6 +138,8 @@ mod tests {
         assert_eq!(config(&[("LLDP_TTL", "65536")]).unwrap_err(), "LLDP_TTL must be less than 65536");
         assert!(config(&[("LLDP_TTL", "abc")]).unwrap_err().contains("'abc'"));
         assert_eq!(config(&[("LLDP_TTL", "65535")]).unwrap().ttl, 65535);
+        assert_eq!(config(&[("LLDP_LOG_LEVEL", "off")]).unwrap().log_level, Level::Off);
+        assert!(config(&[("LLDP_LOG_LEVEL", "loud")]).unwrap_err().starts_with("LLDP_LOG_LEVEL must be off, error"));
     }
 
     #[test]
@@ -146,6 +155,7 @@ mod tests {
         let c = config(&[]).unwrap();
         let text = c.to_string();
         assert!(text.starts_with("Config(\n  interval=30s,\n  interface=all,\n  system_name=auto,\n"));
-        assert!(text.ends_with(&format!("  ttl=120s,\n  neighbors_file={}\n)", c.neighbors_file.display())));
+        assert!(text
+            .ends_with(&format!("  ttl=120s,\n  neighbors_file={},\n  log_level=info\n)", c.neighbors_file.display())));
     }
 }

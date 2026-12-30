@@ -1,5 +1,6 @@
 //! Windows service management through NSSM, and the service process itself
 
+use crate::logger::{self, Level};
 use crate::{capture, config::Config, paths, sender};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -605,36 +606,37 @@ pub fn restart(verbose: bool) -> i32 {
 /// The process NSSM runs (`service-run`): starts the capture process and sends
 /// LLDP every interval until NSSM stops it with Ctrl+C
 pub fn run_service() -> i32 {
-    let log_file = paths::service_log_file();
-    let log = |msg: &str| {
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_file) {
-            let _ = writeln!(f, "[{}] {msg}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    // Before the first log line: LLDP_LOG_LEVEL may come from the .env in the runtime directory
+    let runtime_dir = paths::runtime_directory();
+    let initial_dir = std::env::current_dir().ok();
+    let changed_dir = initial_dir.as_ref() != Some(&runtime_dir);
+    let change = if changed_dir { std::env::set_current_dir(&runtime_dir) } else { Ok(()) };
+    let config = Config::load(None);
+
+    let (log_file, level) = (paths::service_log_file(), logger::file_level());
+    let write = |severity: Level, msg: &str| {
+        if severity <= level {
+            logger::append(&log_file, &format!("[{}] {msg}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
         }
     };
+    let log = |msg: &str| write(Level::Info, msg);
+    let error = |msg: &str| write(Level::Error, msg);
 
     log(&"=".repeat(60));
     log("Starting NSSM service wrapper");
     log(&format!("Executable: {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()));
-    let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    log(&format!("Working directory: {cwd}"));
-
-    // Ensure we're in the runtime directory (the executable's directory)
-    let runtime_dir = paths::runtime_directory();
-    if std::env::current_dir().ok().as_ref() != Some(&runtime_dir) {
-        if let Err(e) = std::env::set_current_dir(&runtime_dir) {
-            log(&format!("FATAL ERROR: cannot change directory to {}: {e}", runtime_dir.display()));
-            return 1;
-        }
-        log(&format!("Changed directory to: {}", runtime_dir.display()));
-    } else {
-        log(&format!("Already in runtime directory: {}", runtime_dir.display()));
+    log(&format!("Working directory: {}", initial_dir.map(|p| p.display().to_string()).unwrap_or_default()));
+    if let Err(e) = change {
+        error(&format!("FATAL ERROR: cannot change directory to {}: {e}", runtime_dir.display()));
+        return 1;
     }
-
-    log("Creating configuration...");
-    let config = match Config::load(None) {
+    if changed_dir {
+        log(&format!("Changed directory to: {}", runtime_dir.display()));
+    }
+    let config = match config {
         Ok(config) => config,
         Err(e) => {
-            log(&format!("FATAL ERROR: {e}"));
+            error(&format!("FATAL ERROR: {e}"));
             return 1;
         }
     };
@@ -646,7 +648,7 @@ pub fn run_service() -> i32 {
         log("Starting capture subprocess...");
         match capture::start_capture(&config) {
             Ok(_) => log("Capture started successfully"),
-            Err(e) => log(&format!("WARNING: Failed to start capture subprocess: {e}")),
+            Err(e) => error(&format!("WARNING: Failed to start capture subprocess: {e}")),
         }
     }
 
@@ -663,14 +665,8 @@ pub fn run_service() -> i32 {
     };
     log("Service started successfully");
 
-    'running: loop {
-        for _ in 0..600 {
-            if stop.load(Ordering::Relaxed) {
-                break 'running;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        log("Service is running...");
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(100));
     }
     log("Stopping sender...");
     let _ = sender_thread.join();

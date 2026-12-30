@@ -43,7 +43,7 @@ src/
 ├── process.rs   # PID checks, uptime/memory/CPU for capture status
 ├── service.rs   # service commands through the bundled NSSM, and the service process (service-run)
 ├── table.rs     # tabulate-style grid tables
-├── logger.rs    # winlldp_service.log (next to the exe) + console
+├── logger.rs    # LLDP_LOG_LEVEL, size-limited log files, winlldp_service.log + console
 └── fsdebug.rs   # verbose file-operation tracing
 tests/cli.rs     # integration tests against the real winlldp.exe
 ```

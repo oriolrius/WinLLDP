@@ -26,8 +26,8 @@ env.example     # example configuration
 
 - **LLDP**: IEEE 802.1AB TLVs (Chassis ID, Port ID, TTL, Port/System Description, System Name, Capabilities, Management Address) plus LLDP-MED (capabilities, hardware/firmware/software revision, model name); multicast 01:80:c2:00:00:0e.
 - **Send/capture**: sending uses XDP for Windows (`src/xdp.rs`), capturing uses Windows Packet Monitor (`src/pktmon.rs`, Windows 11 24H2+ / Server 2025). **Users must never install anything**: the signed XDP driver package (`vendor/xdp-for-windows/`) and NSSM (`vendor/nssm/`) are embedded in `winlldp.exe` and set up transparently in `%ProgramFiles%\WinLLDP`; `service uninstall` removes them. Never reintroduce Npcap or any manual prerequisite. On Hyper-V hosts LLDP goes out on the physical NIC behind a `vEthernet` (`sysinfo::uplink_adapter`). See `docs/decisions/0002-xdp-and-packet-monitor.md`. Errors must be clear, never a fake success.
-- **Configuration**: environment → `.env` (python-dotenv compatible parser in `src/dotenv.rs`) → defaults: `LLDP_INTERVAL`, `LLDP_INTERFACE`, `LLDP_TTL`, `LLDP_SYSTEM_NAME`, `LLDP_PORT_DESCRIPTION`, `LLDP_MANAGEMENT_ADDRESS`, `LLDP_NEIGHBORS_FILE`.
-- **Files**: next to the executable: `neighbors.json`, `capture.pid`, `winlldp_capture.log`, `nssm_service.log`.
+- **Configuration**: environment → `.env` (python-dotenv compatible parser in `src/dotenv.rs`) → defaults: `LLDP_INTERVAL`, `LLDP_INTERFACE`, `LLDP_TTL`, `LLDP_SYSTEM_NAME`, `LLDP_PORT_DESCRIPTION`, `LLDP_MANAGEMENT_ADDRESS`, `LLDP_NEIGHBORS_FILE`, `LLDP_LOG_LEVEL`.
+- **Files**: next to the executable: `neighbors.json`, `capture.pid`, `winlldp_capture.log`, `nssm_service.log`, `winlldp_service.log`. Write logs only through `logger::append` (1 MB limit + one `.1` file); nothing periodic at the `info` level.
 
 ### Build Number Requirement
 The Windows build number is sent in LLDP packets: `sysinfo::os_version()` returns e.g. "10.0.26100" (26100 = build), used in the System Description TLV ("Windows 10.0.26100 AMD64") and the LLDP-MED firmware revision.

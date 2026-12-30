@@ -133,6 +133,7 @@ The release includes an annotated [`env.example`](env.example).
 | `LLDP_PORT_DESCRIPTION` | `Ethernet Port` | Port Description TLV; empty uses the interface name. |
 | `LLDP_MANAGEMENT_ADDRESS` | `auto` | IPv4 or IPv6 address to advertise; `auto` uses the interface's first IPv4 address, else the host's primary address. |
 | `LLDP_NEIGHBORS_FILE` | `neighbors.json` | Absolute path for the neighbor table; otherwise it is kept next to the executable. |
+| `LLDP_LOG_LEVEL` | `info` | What the log files record: `off` (no log files), `error` (errors and warnings), `info` (also starts, stops and new neighbors) or `debug` (also every received packet). Restart the service or the capture to apply it. |
 | `LLDP_SYSTEM_DESCRIPTION` | — | Reserved: the System Description TLV always carries the Windows version and build. |
 
 ```env
@@ -265,10 +266,14 @@ Design decisions are recorded in [`docs/decisions/`](docs/decisions).
 | | `winlldp_capture.log` | Capture process log (`capture log`) |
 | | `nssm_service.log` | Service log |
 | | `winlldp_service.log` | Application log |
+| | `*.log.1` | Older part of each log |
 | | `.env` | Optional configuration |
 | `%ProgramFiles%\WinLLDP\` | `xdp-<version>\` | XDP for Windows driver package (installed into Windows' driver store) |
 | | `nssm-<version>\nssm.exe` | Service host |
 | | `installed-by-winlldp` | Marks the driver as installed by WinLLDP |
+
+Log files do not grow without limit: at 1 MB a log moves to `<name>.log.1`, replacing the previous one,
+so each log takes about 2 MB at most. `LLDP_LOG_LEVEL=off` turns them off.
 
 ## Security
 
