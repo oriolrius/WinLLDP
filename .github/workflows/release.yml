@@ -50,4 +50,5 @@ jobs:
         with:
           name: WinLLDP ${{ github.ref_name }}
           body_path: release-notes.md
+          make_latest: false  # v2.x is the latest release
           files: dist/winlldp-${{ github.ref_name }}.exe

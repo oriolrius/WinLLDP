@@ -2,6 +2,7 @@ import os
 from typing import Optional
 from dotenv import load_dotenv
 from .paths import get_runtime_directory, get_neighbors_file, get_pid_file, get_log_file
+from .logger import parse_log_level
 try:
     from .file_debug import debug_open as open  # noqa: F401  (optional open() wrapper for file debugging)
 except ImportError:
@@ -33,6 +34,9 @@ class Config:
             # Use centralized path resolution
             self.neighbors_file = get_neighbors_file()
         
+        # What the log files record: off, error, info or debug
+        self.log_level = parse_log_level(os.getenv('LLDP_LOG_LEVEL', ''))
+        
         # Add other file paths
         self.pid_file = get_pid_file()
         self.log_file = get_log_file()
@@ -62,6 +66,7 @@ class Config:
             f"  port_description={self.port_description},\n"
             f"  management_address={self.management_address},\n"
             f"  ttl={self.ttl}s,\n"
-            f"  neighbors_file={self.neighbors_file}\n"
+            f"  neighbors_file={self.neighbors_file},\n"
+            f"  log_level={self.log_level}\n"
             f")"
         )

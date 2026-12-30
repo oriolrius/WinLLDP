@@ -230,6 +230,17 @@ WinLLDP can be customized using a `.env` file placed in the same directory as `w
   LLDP_NEIGHBORS_FILE=C:\Logs\lldp_neighbors.json
   ```
 
+#### LLDP_LOG_LEVEL
+- **Description**: What the log files record (`winlldp_capture.log` and `nssm_service.log` next to winlldp.exe, `winlldp_service.log` in the temp directory)
+- **Default**: `info`
+- **Options**:
+  - `off`: no log files
+  - `error`: errors and warnings
+  - `info`: also starts, stops and new neighbors
+  - `debug`: also every received packet
+- **Example**: `LLDP_LOG_LEVEL=off`
+- **Notes**: Restart the service or the capture to apply it. Each log is limited to 1 MB; then it moves to `<name>.log.1`, replacing the previous one
+
 ### Example Configuration Files
 
 #### Minimal Configuration (relies on defaults):
@@ -277,6 +288,7 @@ If you run WinLLDP without a `.env` file, these defaults are used:
 | LLDP_MANAGEMENT_ADDRESS | auto | Uses primary IP address |
 | LLDP_TTL | 120 | Neighbors keep info for 2 minutes |
 | LLDP_NEIGHBORS_FILE | neighbors.json | Stores in exe directory |
+| LLDP_LOG_LEVEL | info | Logs starts, stops, new neighbors and errors |
 
 ## What You'll See
 

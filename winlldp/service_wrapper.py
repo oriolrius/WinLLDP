@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """Windows service wrapper for NSSM - provides a simple entry point for the service"""
 
+import logging
 import sys
 import os
 import time
@@ -14,7 +15,7 @@ if not getattr(sys, 'frozen', False):
 from winlldp.config import Config
 from winlldp.lldp_sender import LLDPSender
 from winlldp.lldp_receiver import LLDPReceiver
-from winlldp.file_debug import debug_open as open
+from winlldp.logger import append_line, file_logging_enabled
 
 
 def main():
@@ -25,29 +26,31 @@ def main():
     # Use centralized path for log file
     log_file = get_service_log_file()
     
-    def log(msg):
+    def log(msg, severity=logging.INFO):
         """Write to log file"""
-        with open(log_file, 'a', encoding='utf-8') as f:
-            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
-            f.flush()
+        # A log that cannot be written must not stop the service
+        try:
+            if file_logging_enabled(severity):
+                append_line(log_file, f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}", encoding='utf-8')
+        except OSError:
+            pass
     
     try:
+        # Before the first log line: LLDP_LOG_LEVEL may come from the .env in the
+        # runtime directory (exe directory when frozen)
+        initial_dir = os.getcwd()
+        runtime_dir = get_runtime_directory()
+        if initial_dir != runtime_dir:
+            os.chdir(runtime_dir)
+        config = Config()
+        
         log("=" * 60)
         log("Starting NSSM service wrapper")
         log(f"Python: {sys.executable}")
-        log(f"Working directory: {os.getcwd()}")
+        log(f"Working directory: {initial_dir}")
         
-        # Ensure we're in the runtime directory (exe directory when frozen)
-        runtime_dir = get_runtime_directory()
-        if os.getcwd() != runtime_dir:
-            os.chdir(runtime_dir)
-            log(f"Changed directory to: {os.getcwd()}")
-        else:
-            log(f"Already in runtime directory: {runtime_dir}")
-        
-        # Create configuration
-        log("Creating configuration...")
-        config = Config()
+        if initial_dir != runtime_dir:
+            log(f"Changed directory to: {runtime_dir}")
         
         # Create components
         log("Creating components...")
@@ -62,7 +65,7 @@ def main():
             if receiver.start_capture():
                 log("Capture started successfully")
             else:
-                log(f"WARNING: Failed to start capture subprocess: {receiver.last_error}")
+                log(f"WARNING: Failed to start capture subprocess: {receiver.last_error}", logging.WARNING)
         
         # Start sender
         log("Starting LLDP sender...")
@@ -73,7 +76,6 @@ def main():
         try:
             while True:
                 time.sleep(60)
-                log("Service is running...")
         except KeyboardInterrupt:
             log("Stopping sender...")
             sender.stop()
@@ -83,8 +85,8 @@ def main():
         log("Received keyboard interrupt")
         log("Service stopped")
     except Exception as e:
-        log(f"FATAL ERROR: {e}")
-        log(traceback.format_exc())
+        log(f"FATAL ERROR: {e}", logging.ERROR)
+        log(traceback.format_exc(), logging.ERROR)
         sys.exit(1)
 
 

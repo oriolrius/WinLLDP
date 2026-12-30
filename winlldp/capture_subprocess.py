@@ -5,9 +5,12 @@ This module runs as a separate process to capture LLDP packets
 """
 import sys
 import json
+import logging
 import os
 import traceback
 from datetime import datetime
+
+from winlldp.logger import append_line, file_logging_enabled
 
 def main():
     # Get arguments
@@ -19,20 +22,25 @@ def main():
     neighbors_file = sys.argv[2] 
     pid_file = sys.argv[3]
     
-    def log(msg):
+    def log(msg, severity=logging.INFO):
         try:
-            with open(log_file, 'a') as f:
-                f.write(f"[{datetime.now().isoformat()}] {msg}\n")
-                f.flush()
+            if file_logging_enabled(severity):
+                append_line(log_file, f"[{datetime.now().isoformat()}] {msg}")
         except Exception:
             pass
+    
+    def debug(msg):
+        log(msg, logging.DEBUG)
+    
+    def error(msg):
+        log(msg, logging.ERROR)
     
     def log_file_op(operation, filepath, mode=''):
         # Log file operations in the capture subprocess
         if mode:
-            log(f"FILE_OP: {operation} '{filepath}' mode={mode}")
+            debug(f"FILE_OP: {operation} '{filepath}' mode={mode}")
         else:
-            log(f"FILE_OP: {operation} '{filepath}'")
+            debug(f"FILE_OP: {operation} '{filepath}'")
     
     try:
         log("Starting LLDP capture process")
@@ -60,14 +68,14 @@ def main():
                 if packet.haslayer(Ether) and packet[Ether].type == 0x88cc:
                     interface = packet.sniffed_on if hasattr(packet, 'sniffed_on') else 'unknown'
                     source_mac = packet[Ether].src
-                    log(f"Received LLDP packet from {source_mac} on {interface}")
+                    debug(f"Received LLDP packet from {source_mac} on {interface}")
                     
                     lldp_data = bytes(packet)[14:]
                     lldp_packet = LLDPPacket.decode(lldp_data)
                     neighbor_data = lldp_packet.to_dict()
                     
                     # Save neighbor data directly to file
-                    log(f"Saving to file: {neighbors_file}")
+                    debug(f"Saving to file: {neighbors_file}")
                     
                     # Load existing neighbors
                     try:
@@ -77,11 +85,13 @@ def main():
                         log_file_op("CLOSE", neighbors_file)
                     except Exception:
                         neighbors = {}
-                        log("No existing neighbors file, creating new one")
+                        debug("No existing neighbors file, creating new one")
                     
                     # Create neighbor key
                     chassis_id = neighbor_data.get('chassis_id', '')
                     key = f"{interface}:{source_mac}:{chassis_id}"
+                    
+                    is_new = key not in neighbors
                     
                     # Update neighbor
                     neighbors[key] = {
@@ -99,11 +109,13 @@ def main():
                         json.dump(neighbors, f, indent=2)
                     log_file_op("CLOSE", neighbors_file)
                     
-                    log(f"Saved neighbor data to file ({len(neighbors)} total neighbors)")
+                    debug(f"Saved neighbor data to file ({len(neighbors)} total neighbors)")
+                    if is_new:
+                        log(f"New neighbor {source_mac} on {interface}: {neighbor_data.get('system_name', '')}")
                     
             except Exception as e:
-                log(f"Error processing packet: {e}")
-                log(traceback.format_exc())
+                error(f"Error processing packet: {e}")
+                error(traceback.format_exc())
         
         # Get all interfaces
         log("Getting network interfaces...")
@@ -127,14 +139,14 @@ def main():
             except KeyboardInterrupt:
                 log("Capture stopped by KeyboardInterrupt")
             except Exception as e:
-                log(f"Capture error: {e}")
-                log(traceback.format_exc())
+                error(f"Capture error: {e}")
+                error(traceback.format_exc())
         else:
-            log("ERROR: No active interfaces found!")
+            error("ERROR: No active interfaces found!")
             
     except Exception as e:
-        log(f"FATAL ERROR: {e}")
-        log(traceback.format_exc())
+        error(f"FATAL ERROR: {e}")
+        error(traceback.format_exc())
     finally:
         # Clean up PID file
         try:

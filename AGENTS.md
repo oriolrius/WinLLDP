@@ -146,6 +146,7 @@ winlldp service status
 #### Debugging
 - Service logs: `nssm_service.log`
 - Capture logs: `winlldp capture log`
+- `LLDP_LOG_LEVEL` (off, error, info, debug); write logs only through `logger.append_line` (1 MB limit + one `.1` file)
 - Use `-v` flag for verbose output
 - Check Windows Event Log for service issues
 
